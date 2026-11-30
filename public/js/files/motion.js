@@ -25,8 +25,8 @@ function variedMove(from, to, progress, seed, leg) {
   });
 }
 
-export function outroPointer(outro, time) {
-  const position = variedMove({ x: 1706, y: 180 }, { x: 1798, y: 90 },
+export function outroPointer(outro, time, origin = { x: 1706, y: 180 }) {
+  const position = variedMove(origin, { x: 1798, y: 90 },
     (time - outro.start) / (outro.arrive - outro.start), outro.motionSeed, 4);
   return { ...position, hover: time >= outro.arrive - 0.1 * outro.pace ? 'explorer-close' : null,
     pressed: time >= outro.click && time < outro.click + 0.075 };
@@ -50,6 +50,18 @@ export function filePointer(s, time, { folder, file, first = false }) {
     return { ...position, hover, pressed: clicks.some((at) => time >= at && time < at + 0.075) };
   }
   const navStart = s.locked ? s.cut : s.start;
+  if (s.empty) {
+    let position;
+    if (time < s.folderOpen) {
+      position = move(origin, folder, (time - navStart) / (s.folderArrive - navStart), 0);
+    } else {
+      const retreat = Math.min(0.85 * s.pace, Math.max(0.25, s.hold * 0.5));
+      position = move(folder, parked, (time - s.folderOpen - 0.05) / retreat, 2);
+    }
+    const hover = time >= s.folderArrive - 0.12 * s.pace && time < s.folderOpen ? 'folder' : null;
+    const pressed = time >= s.folderClick && time < s.folderClick + 0.075;
+    return { ...position, hover, pressed };
+  }
   let position;
   if (time < s.open) {
     if (s.folderChanged && time < s.folderOpen) position = move(origin, folder, (time - navStart) / (s.folderArrive - navStart), 0);

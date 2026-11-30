@@ -38,7 +38,10 @@ test('image sequence holds each image for its configured duration and navigates 
   assert.equal(withoutIntro.intro, 0); assert.equal(withoutIntro.segments[0].start, 0);
   assert.ok(Math.abs(schedule.total - withoutIntro.total - schedule.intro) < 1e-10);
   assert.equal(sequenceAt(withoutIntro, withoutIntro.total).phase, 'close');
-  assert.equal(fileSchedule([], { intro: false }).total, 0);
+  const emptyWithoutIntro = fileSchedule([], { intro: false });
+  assert.equal(emptyWithoutIntro.segments.length, 1);
+  assert.equal(emptyWithoutIntro.segments[0].empty, true);
+  assert.ok(emptyWithoutIntro.total > 4);
 });
 
 test('navigation sounds use exact sequence events, remain deterministic and respect mute/volume', () => {
@@ -123,7 +126,9 @@ test('optional logout outro closes after the last image and ends with a silent b
   const images = [{ id: 1, folder: 'Files', duration: 3 }];
   assert.equal(normalizeFileOpts().outro, false);
   assert.equal(fileSchedule(images).outro, null);
-  assert.equal(fileSchedule([], { intro: false, outro: true }).outro, null);
+  const emptyWithOutro = fileSchedule([], { intro: false, outro: true });
+  assert.ok(emptyWithOutro.outro !== null);
+  assert.equal(emptyWithOutro.outro.start, emptyWithOutro.segments[0].end);
   for (const pace of [0.8, 1, 1.3]) {
     const opts = normalizeFileOpts({ intro: false, outro: true, pace });
     const schedule = fileSchedule(images, opts), s = schedule.segments.at(-1), o = schedule.outro;
@@ -179,4 +184,59 @@ test('folderLocked schedules a locked folder attempt before the cut (Deel 1) and
   const cutSample = Math.round(schedule.cut * 8000);
   assert.ok(pcm.slice(0, cutSample).some((sample) => sample !== 0), 'Deel 1 has navigation and denied sounds');
   assert.ok(pcm.slice(cutSample).some((sample) => sample !== 0), 'Deel 2 has folder and file open sounds');
+});
+
+test('empty image folder still opens the folder, holds as empty, supports folderLocked and outro, and keeps pointer continuous', () => {
+  const opts = normalizeFileOpts({
+    intro: true,
+    folders: ['Files', 'Evidence'],
+    activeFolder: 'Evidence',
+    emptyDuration: 4,
+    outro: true,
+  });
+  assert.equal(opts.activeFolder, 'Evidence');
+  assert.equal(opts.emptyDuration, 4);
+
+  const schedule = fileSchedule([], opts);
+  assert.ok(schedule.intro > 4);
+  assert.equal(schedule.segments.length, 1);
+  const s = schedule.segments[0];
+  assert.equal(s.empty, true);
+  assert.equal(s.image, null);
+  assert.equal(s.folder, 'Evidence');
+  assert.equal(s.folderChanged, true);
+  assert.ok(Math.abs(s.end - s.folderOpen - 4) < 1e-10);
+  assert.equal(sequenceAt(schedule, s.folderClick).phase, 'navigate');
+  assert.equal(sequenceAt(schedule, s.folderOpen + 0.05).phase, 'empty_folder');
+  assert.equal(sequenceAt(schedule, schedule.outro.start).phase, 'outro');
+  assert.equal(sequenceAt(schedule, schedule.outro.blank).phase, 'blank');
+
+  // Pointer continuity across folderOpen and transition into outro
+  const points = { folder: { x: 815, y: 396 }, file: { x: 574, y: 402 }, first: true };
+  assert.equal(filePointer(s, s.folderClick - 0.1, points).hover, 'folder');
+  const atClick = filePointer(s, s.folderClick, points);
+  assert.ok(Math.hypot(atClick.x - points.folder.x, atClick.y - points.folder.y) < 1e-9);
+  assert.equal(atClick.pressed, true);
+  const beforeOpen = filePointer(s, s.folderOpen - 0.00001, points);
+  const afterOpen = filePointer(s, s.folderOpen + 0.00001, points);
+  assert.ok(Math.hypot(beforeOpen.x - afterOpen.x, beforeOpen.y - afterOpen.y) < 0.05, 'smooth across folderOpen');
+  const atEnd = filePointer(s, s.end, points);
+  const atOutroStart = outroPointer(schedule.outro, schedule.outro.start, { x: 1768, y: 933 });
+  assert.ok(Math.hypot(atEnd.x - atOutroStart.x, atEnd.y - atOutroStart.y) < 1e-9, 'smooth into outro');
+
+  // Sound events: folder click + open, no fake file clicks or opens, plus outro clicks/keys
+  const events = fileSoundEvents(schedule, opts);
+  assert.ok(events.some((e) => e.kind === 'click' && Math.abs(e.at - s.folderClick) < 1e-10));
+  assert.ok(events.some((e) => e.kind === 'folder' && Math.abs(e.at - s.folderOpen) < 1e-10));
+  assert.equal(events.some((e) => e.kind === 'open'), false, 'no file open sound for empty folder');
+  assert.ok(events.some((e) => e.kind === 'click' && Math.abs(e.at - schedule.outro.click) < 1e-10));
+
+  // folderLocked also works cleanly on an empty folder (Deel 1 denied -> Deel 2 opens empty)
+  const lockedOpts = normalizeFileOpts({ intro: false, folderLocked: true, folders: ['Secret'], activeFolder: 'Secret' });
+  const lockedSched = fileSchedule([], lockedOpts);
+  assert.ok(lockedSched.cut > 3 && lockedSched.cut < lockedSched.total);
+  assert.equal(lockedSched.segments[0].empty, true);
+  assert.equal(lockedSched.segments[0].folder, 'Secret');
+  assert.equal(sequenceAt(lockedSched, lockedSched.segments[0].lockDenied + 0.1).phase, 'locked');
+  assert.equal(sequenceAt(lockedSched, lockedSched.segments[0].folderOpen + 0.1).phase, 'empty_folder');
 });

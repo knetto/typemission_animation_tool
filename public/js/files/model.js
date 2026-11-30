@@ -173,6 +173,10 @@ export function normalizeFileOpts(opts = {}) {
     ? opts.emails.map(normalizeEmailItem)
     : [defaultEmailItem(1)];
 
+  const folders = [...new Set([defaultFolder, ...rawFolders])];
+  const rawActiveFolder = typeof opts.activeFolder === 'string' ? opts.activeFolder.trim().slice(0, 60) : '';
+  const activeFolder = rawActiveFolder && folders.includes(rawActiveFolder) ? rawActiveFolder : folders[0];
+
   return {
     variant,
     theme: opts.theme === 'blue' ? 'blue' : 'green',
@@ -184,12 +188,14 @@ export function normalizeFileOpts(opts = {}) {
     // Open the last file, keep it on screen for N seconds, then end without closing it.
     endWhileOpen: opts.endWhileOpen === true && opts.stopOnOpen !== true,
     endWhileOpenSeconds: Number.isFinite(opts.endWhileOpenSeconds) ? Math.max(0.5, Math.min(60, opts.endWhileOpenSeconds)) : 5,
+    emptyDuration: Number.isFinite(+opts.emptyDuration) ? Math.max(0.5, Math.min(60, +opts.emptyDuration)) : 3,
     sounds: opts.sounds !== false,
     motionSeed: Number.isFinite(opts.motionSeed) ? opts.motionSeed >>> 0 : 41763,
     volume: Number.isFinite(opts.volume) ? Math.max(0, Math.min(1, opts.volume)) : 0.65,
     username: String(opts.username || 'operator').slice(0, 30),
     title: String(opts.title || 'CLASSIFIED FILE ARCHIVE').slice(0, 70),
-    folders: [...new Set([defaultFolder, ...rawFolders])],
+    folders,
+    activeFolder,
     logs,
     emails,
   };
@@ -205,13 +211,51 @@ export function getActiveFileItems(images = [], options = {}) {
 export function fileSchedule(images, options = {}) {
   const opts = normalizeFileOpts(options);
   const items = getActiveFileItems(images, opts);
-  const defaultFolder = opts.variant === 'login_log' ? 'Logs' : opts.variant === 'email' ? 'Inbox' : 'Files';
-  const intro = opts.intro ? 4.6 + items.length * 0.22 : 0;
+  const defaultFolder = opts.folders[0] || (opts.variant === 'login_log' ? 'Logs' : opts.variant === 'email' ? 'Inbox' : 'Files');
+  const intro = opts.intro ? 4.6 + Math.max(1, items.length) * 0.22 : 0;
   let cursor = intro, previous = null;
-  const segments = items.map((image, index) => {
-    const folder = image.folder || defaultFolder, folderChanged = previous !== folder;
+  let segments;
+  if (items.length) {
+    segments = items.map((image, index) => {
+      const folder = image.folder || defaultFolder, folderChanged = previous !== folder;
+      const pace = opts.pace;
+      const locked = Boolean(opts.folderLocked && index === 0);
+      const lockArrive = locked ? cursor + 0.9 * pace : cursor;
+      const lockClick = locked ? cursor + 1.25 * pace : cursor;
+      const lockDoubleClick = locked ? lockClick + 0.15 * pace : cursor;
+      const lockDenied = locked ? lockDoubleClick + 0.12 * pace : cursor;
+      const lockHold = locked ? 1.8 : 0;
+      const cut = locked ? lockDenied + lockHold : cursor;
+      const navStart = locked ? cut : cursor;
+      const noOpen = Boolean(opts.stopOnOpen || image.stopOnOpen);
+      const keepOpen = !noOpen && opts.endWhileOpen && index === items.length - 1;
+      const folderArrive = navStart + 0.9 * pace, folderClick = navStart + 1.25 * pace, folderOpen = navStart + 1.45 * pace;
+      const fileMove = folderChanged ? folderOpen + 0.18 * pace : navStart + 0.1 * pace;
+      const fileArrive = navStart + (folderChanged ? 2.35 : 1.05) * pace;
+      const fileClick = fileArrive + 0.35 * pace, fileDoubleClick = fileClick + 0.15 * pace;
+      const open = fileDoubleClick + 0.16 * pace;
+      const hold = noOpen ? 0 : keepOpen ? opts.endWhileOpenSeconds : (Number.isFinite(image.duration) ? Math.max(0.5, Math.min(60, image.duration)) : 3);
+      const close = noOpen ? open : open + hold;
+      const closeArrive = noOpen || keepOpen ? close : close + 0.7 * pace;
+      const closeClick = noOpen || keepOpen ? close : close + 0.98 * pace;
+      const end = noOpen ? open + 0.12 * pace : keepOpen ? close : close + 1.25 * pace;
+      const motionSeed = (opts.motionSeed ^ Math.imul(index + 1, 2654435761) ^ Math.imul(Number(image.id) || 0, 2246822519)) >>> 0;
+      const segment = {
+        empty: false,
+        image, item: image, folder, folderChanged,
+        locked, lockArrive, lockClick, lockDoubleClick, lockDenied, lockHold, cut,
+        noOpen, keepOpen, motionSeed,
+        start: cursor, navStart, folderArrive, folderClick, folderOpen,
+        fileMove, fileArrive, fileClick, fileDoubleClick,
+        open, close, closeArrive, closeClick, end, hold, pace,
+      };
+      cursor = segment.end; previous = folder;
+      return segment;
+    });
+  } else {
+    const folder = opts.activeFolder || defaultFolder;
     const pace = opts.pace;
-    const locked = Boolean(opts.folderLocked && index === 0);
+    const locked = Boolean(opts.folderLocked);
     const lockArrive = locked ? cursor + 0.9 * pace : cursor;
     const lockClick = locked ? cursor + 1.25 * pace : cursor;
     const lockDoubleClick = locked ? lockClick + 0.15 * pace : cursor;
@@ -219,33 +263,28 @@ export function fileSchedule(images, options = {}) {
     const lockHold = locked ? 1.8 : 0;
     const cut = locked ? lockDenied + lockHold : cursor;
     const navStart = locked ? cut : cursor;
-    const noOpen = Boolean(opts.stopOnOpen || image.stopOnOpen);
-    const keepOpen = !noOpen && opts.endWhileOpen && index === items.length - 1;
-    const folderArrive = navStart + 0.9 * pace, folderClick = navStart + 1.25 * pace, folderOpen = navStart + 1.45 * pace;
-    const fileMove = folderChanged ? folderOpen + 0.18 * pace : navStart + 0.1 * pace;
-    const fileArrive = navStart + (folderChanged ? 2.35 : 1.05) * pace;
-    const fileClick = fileArrive + 0.35 * pace, fileDoubleClick = fileClick + 0.15 * pace;
-    const open = fileDoubleClick + 0.16 * pace;
-    const hold = noOpen ? 0 : keepOpen ? opts.endWhileOpenSeconds : (Number.isFinite(image.duration) ? Math.max(0.5, Math.min(60, image.duration)) : 3);
-    const close = noOpen ? open : open + hold;
-    const closeArrive = noOpen || keepOpen ? close : close + 0.7 * pace;
-    const closeClick = noOpen || keepOpen ? close : close + 0.98 * pace;
-    const end = noOpen ? open + 0.12 * pace : keepOpen ? close : close + 1.25 * pace;
-    const motionSeed = (opts.motionSeed ^ Math.imul(index + 1, 2654435761) ^ Math.imul(Number(image.id) || 0, 2246822519)) >>> 0;
-    const segment = {
-      image, item: image, folder, folderChanged,
+    const folderArrive = navStart + 0.9 * pace;
+    const folderClick = navStart + 1.25 * pace;
+    const folderOpen = navStart + 1.45 * pace;
+    const hold = opts.emptyDuration;
+    const close = folderOpen + hold;
+    const end = close;
+    const motionSeed = (opts.motionSeed ^ Math.imul(1, 2654435761)) >>> 0;
+    segments = [{
+      empty: true,
+      image: null, item: null, folder, folderChanged: true,
       locked, lockArrive, lockClick, lockDoubleClick, lockDenied, lockHold, cut,
-      noOpen, keepOpen, motionSeed,
+      noOpen: false, keepOpen: false, motionSeed,
       start: cursor, navStart, folderArrive, folderClick, folderOpen,
-      fileMove, fileArrive, fileClick, fileDoubleClick,
-      open, close, closeArrive, closeClick, end, hold, pace,
-    };
-    cursor = segment.end; previous = folder;
-    return segment;
-  });
+      fileMove: folderOpen, fileArrive: folderOpen, fileClick: folderOpen, fileDoubleClick: folderOpen,
+      open: folderOpen, close, closeArrive: close, closeClick: close, end, hold, pace,
+    }];
+    cursor = end;
+  }
   const cut = segments[0]?.locked ? segments[0].cut : 0;
   const terminal = cursor + 1.4 * opts.pace;
-  const outro = opts.outro && !opts.stopOnOpen && !opts.endWhileOpen && items.length ? {
+  const isEmptySequence = !items.length && segments.length > 0;
+  const outro = opts.outro && segments.length && (isEmptySequence || (!opts.stopOnOpen && !opts.endWhileOpen)) ? {
     start: cursor, arrive: cursor + 0.85 * opts.pace, click: cursor + 1.2 * opts.pace,
     terminal, logout: terminal + 0.4, loggedOut: terminal + 1.8,
     clear: terminal + 2.6, blank: terminal + 3.5, end: terminal + 4.8,
@@ -263,6 +302,9 @@ export function sequenceAt(schedule, time) {
   if (!segment) return { phase: 'empty', segment: null, elapsed: 0 };
   if (segment.locked && time < segment.cut) {
     return { phase: time < segment.lockDenied ? 'lock_navigate' : 'locked', segment, elapsed: time - segment.start };
+  }
+  if (segment.empty) {
+    return { phase: time < segment.folderOpen ? 'navigate' : 'empty_folder', segment, elapsed: time - segment.start };
   }
   if (segment.noOpen) return { phase: 'navigate', segment, elapsed: time - segment.start };
   if (segment.keepOpen) return { phase: time < segment.open ? 'navigate' : 'image', segment, elapsed: time - segment.start };
@@ -282,6 +324,7 @@ export function fileSoundEvents(schedule, opts) {
       events.push({ at: s.lockClick, kind: 'click' }, { at: s.lockDoubleClick, kind: 'click' }, { at: s.lockDenied, kind: 'denied' });
     }
     if (s.folderChanged) events.push({ at: s.folderClick, kind: 'click' }, { at: s.folderOpen, kind: 'folder' });
+    if (s.empty) return;
     events.push({ at: s.fileClick, kind: 'click' }, { at: s.fileDoubleClick, kind: 'click' }, { at: s.open, kind: 'open' });
     if (s.noOpen) return;
     if (!s.keepOpen) events.push({ at: s.closeClick, kind: 'click' });

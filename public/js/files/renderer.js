@@ -291,6 +291,92 @@ export async function createFileScene(canvas, images, options = {}) {
     text('ACCESS DENIED', mx + 134, my + 79, 40, red, 'bold');
   }
 
+  function drawEmptyFolder(folderName) {
+    const cx = 1118, cy = 602;
+    const bw = 680, bh = 296;
+    const bx = Math.round(cx - bw / 2), by = Math.round(cy - bh / 2);
+    const displayName = displayFileFolder(folderName);
+
+    // Subtle right-aligned count in the folder pane header
+    const countLabel = '0 ITEMS';
+    g.font = 'normal 20px "Consolas", "Share Tech Mono", "Courier New", monospace';
+    text(countLabel, 1836 - g.measureText(countLabel).width, 286, 20, colors.muted);
+
+    // Retro bordered empty-state panel
+    rect(bx, by, bw, bh, colors.bg, colors.border, 2);
+
+    // Corner accent brackets matching the terminal aesthetic
+    const arm = 18;
+    g.save();
+    g.strokeStyle = colors.accent;
+    g.lineWidth = 2.5;
+    g.beginPath();
+    // Top-left
+    g.moveTo(bx, by + arm); g.lineTo(bx, by); g.lineTo(bx + arm, by);
+    // Top-right
+    g.moveTo(bx + bw - arm, by); g.lineTo(bx + bw, by); g.lineTo(bx + bw, by + arm);
+    // Bottom-left
+    g.moveTo(bx, by + bh - arm); g.lineTo(bx, by + bh); g.lineTo(bx + arm, by + bh);
+    // Bottom-right
+    g.moveTo(bx + bw - arm, by + bh); g.lineTo(bx + bw, by + bh); g.lineTo(bx + bw, by + bh - arm);
+    g.stroke();
+
+    // Open hollow folder icon
+    const iy = by + 46;
+    const fx0 = cx - 48, fx1 = cx + 48;
+    g.fillStyle = colors.panel;
+    g.strokeStyle = colors.muted;
+    g.lineWidth = 2.5;
+    g.lineJoin = 'miter';
+    g.beginPath();
+    g.moveTo(fx0, iy);
+    g.lineTo(fx0 + 36, iy);
+    g.lineTo(fx0 + 44, iy + 12);
+    g.lineTo(fx1, iy + 12);
+    g.lineTo(fx1, iy + 66);
+    g.lineTo(fx0, iy + 66);
+    g.closePath();
+    g.fill();
+    g.stroke();
+
+    // Dashed empty interior cue
+    g.setLineDash([5, 5]);
+    g.strokeStyle = colors.border;
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.moveTo(cx - 32, iy + 23);
+    g.lineTo(cx + 32, iy + 23);
+    g.stroke();
+    g.setLineDash([]);
+
+    // Tilted open front flap
+    g.fillStyle = colors.bg;
+    g.strokeStyle = colors.accent;
+    g.lineWidth = 2.5;
+    g.beginPath();
+    g.moveTo(cx - 56, iy + 32);
+    g.lineTo(cx + 56, iy + 32);
+    g.lineTo(cx + 46, iy + 66);
+    g.lineTo(cx - 46, iy + 66);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    g.restore();
+
+    // Main heading
+    const heading = 'FOLDER IS EMPTY';
+    g.font = 'bold 34px "Consolas", "Share Tech Mono", "Courier New", monospace';
+    text(heading, Math.round(cx - g.measureText(heading).width / 2), by + 170, 34, colors.ink, 'bold');
+
+    // Thin separator
+    rect(cx - 240, by + 198, 480, 1.5, colors.border);
+
+    // Clear subline with current archive path
+    const sub = fit(`0 files in C:\\ARCHIVE\\${displayName}`, bw - 64, 21);
+    g.font = 'normal 21px "Consolas", "Share Tech Mono", "Courier New", monospace';
+    text(sub, Math.round(cx - g.measureText(sub).width / 2), by + 238, 21, colors.muted);
+  }
+
   function intro(t) {
     rect(0, 0, W, H, colors.bg);
     rect(76, 65, W - 152, H - 130, colors.panel, colors.border);
@@ -300,9 +386,13 @@ export async function createFileScene(canvas, images, options = {}) {
     if (t >= 0.8) lines.push('Username: ' + opts.username.slice(0, Math.max(0, Math.floor((t - 1) / 0.055))));
     if (t >= 1.95) lines.push('Password: ' + '*'.repeat(Math.max(0, Math.min(8, Math.floor((t - 2.1) / 0.06)))));
     if (t >= 3.05) lines.push('', 'Authentication successful.', '> dir /archive');
-    const shown = Math.max(0, Math.min(items.length, Math.floor((t - 3.6) / 0.22)));
-    const names = items.slice(0, shown).map((i) => `  ${displayFileFolder(i.folder || defaultFolder)}/${i.name}`);
-    lines.push(...names.slice(-6));
+    if (items.length) {
+      const shown = Math.max(0, Math.min(items.length, Math.floor((t - 3.6) / 0.22)));
+      const names = items.slice(0, shown).map((i) => `  ${displayFileFolder(i.folder || defaultFolder)}/${i.name}`);
+      lines.push(...names.slice(-6));
+    } else if (t >= 3.6) {
+      folders.slice(0, 6).forEach((f) => lines.push(`  [DIR] ${displayFileFolder(f)}/`));
+    }
     if (t > schedule.intro - 0.8) lines.push('', 'ACCESS GRANTED', '> Opening File Explorer…');
     lines.forEach((line, i) => text(fit(line, 1560, i === 0 ? 40 : 29), 128, 210 + i * 46, i === 0 ? 40 : 29));
     if (Math.floor(t * 3) % 2 === 0) text('█', 128, Math.min(976, 210 + lines.length * 46), 28);
@@ -335,11 +425,11 @@ export async function createFileScene(canvas, images, options = {}) {
     const folderOffset = Math.max(0, folderIndex - 10);
     const rootFolderOffset = Math.floor(Math.max(0, folderIndex) / 12) * 12;
     const rootFolderIndex = Math.max(0, folderIndex) - rootFolderOffset;
-    const itemIndex = s ? items.filter((i) => (i.folder || defaultFolder) === s.folder).findIndex((i) => i.id === s.image.id) : 0;
+    const itemIndex = s?.image ? items.filter((i) => (i.folder || defaultFolder) === s.folder).findIndex((i) => i.id === s.image.id) : 0;
     const tileIndex = Math.max(0, itemIndex) % 12;
     const target = { x: 418 + tileIndex % 4 * 346 + 156, y: 322 + Math.floor(tileIndex / 4) * 207 + 80 };
     const folderPoint = { x: 438 + rootFolderIndex % 4 * 340 + 37, y: 370 + Math.floor(rootFolderIndex / 4) * 185 + 26 };
-    const cursor = ending ? outroPointer(schedule.outro, t) : s ? filePointer(s, t, { folder: folderPoint, file: target, first: s === schedule.segments[0] }) : null;
+    const cursor = ending ? outroPointer(schedule.outro, t, s?.empty ? { x: 1768, y: 933 } : undefined) : s ? filePointer(s, t, { folder: folderPoint, file: target, first: s === schedule.segments[0] }) : null;
     rect(60, 60, 1800, 960, colors.panel, colors.border);
     rect(60, 60, 1800, 58, colors.bar);
     text(opts.title, 88, 99, 27, opts.theme === 'blue' ? '#000080' : colors.ink, 'bold');
@@ -358,21 +448,25 @@ export async function createFileScene(canvas, images, options = {}) {
     });
     let fileIndex = 0;
     const inFolder = currentFolder ? items.filter((i) => (i.folder || defaultFolder) === currentFolder) : [];
-    if (s) fileIndex = inFolder.findIndex((i) => i.id === s.image.id);
+    if (s?.image) fileIndex = inFolder.findIndex((i) => i.id === s.image.id);
     const page = Math.floor(Math.max(0, fileIndex) / 12);
     if (currentFolder) {
       text(displayFileFolder(currentFolder).toUpperCase(), 420, 286, 22, colors.muted);
-      inFolder.slice(page * 12, page * 12 + 12).forEach((item, index) => {
-        const x = 418 + index % 4 * 346, y = 322 + Math.floor(index / 4) * 207;
-        const selected = s?.image.id === item.id && t >= s.fileClick;
-        const hovered = s?.image.id === item.id && cursor?.hover === 'file';
-        g.save();
-        if (hovered) { g.shadowColor = colors.accent; g.shadowBlur = 14; }
-        rect(x, y, 312, 182, selected || hovered ? colors.selected : colors.bg, selected || hovered ? colors.accent : colors.border);
-        g.restore();
-        drawTilePreview(item, x + 14, y + 12, 284, 120, t);
-        text(fit(item.name, 282, 20), x + 14, y + 163, 20);
-      });
+      if (!inFolder.length) {
+        drawEmptyFolder(currentFolder);
+      } else {
+        inFolder.slice(page * 12, page * 12 + 12).forEach((item, index) => {
+          const x = 418 + index % 4 * 346, y = 322 + Math.floor(index / 4) * 207;
+          const selected = s?.image?.id === item.id && t >= s.fileClick;
+          const hovered = s?.image?.id === item.id && cursor?.hover === 'file';
+          g.save();
+          if (hovered) { g.shadowColor = colors.accent; g.shadowBlur = 14; }
+          rect(x, y, 312, 182, selected || hovered ? colors.selected : colors.bg, selected || hovered ? colors.accent : colors.border);
+          g.restore();
+          drawTilePreview(item, x + 14, y + 12, 284, 120, t);
+          text(fit(item.name, 282, 20), x + 14, y + 163, 20);
+        });
+      }
     } else {
       text('ARCHIVE / ROOT', 420, 286, 22, colors.muted);
       folders.slice(rootFolderOffset, rootFolderOffset + 12).forEach((folder, index) => {
@@ -398,14 +492,22 @@ export async function createFileScene(canvas, images, options = {}) {
       });
     }
     const count = s ? schedule.segments.indexOf(s) + 1 : 0;
-    text(`${items.length} FILES  ·  ${currentFolder ? 'FOLDER: ' + displayFileFolder(currentFolder) : 'ARCHIVE ROOT'}`, 94, 993, 21, colors.muted);
-    text(`SEQUENCE ${count}/${items.length}`, 1520, 993, 21, colors.muted);
+    if (!items.length) {
+      const leftStatus = currentFolder
+        ? `0 FILES  ·  FOLDER: ${displayFileFolder(currentFolder)}`
+        : `${folders.length} ${folders.length === 1 ? 'FOLDER' : 'FOLDERS'}  ·  ARCHIVE ROOT`;
+      text(leftStatus, 94, 993, 21, colors.muted);
+      text(currentFolder ? 'STATUS: EMPTY' : 'STATUS: READY', 1520, 993, 21, colors.muted);
+    } else {
+      text(`${items.length} FILES  ·  ${currentFolder ? 'FOLDER: ' + displayFileFolder(currentFolder) : 'ARCHIVE ROOT'}`, 94, 993, 21, colors.muted);
+      text(`SEQUENCE ${count}/${items.length}`, 1520, 993, 21, colors.muted);
+    }
     if (s) {
       const phase = state.phase;
       if (phase === 'locked') {
         drawLockedModal(s, t);
       }
-      const viewer = !s.noOpen && (phase === 'image' || (phase === 'close' && t < s.closeClick));
+      const viewer = !s.empty && !s.noOpen && (phase === 'image' || (phase === 'close' && t < s.closeClick));
       if (viewer) {
         g.fillStyle = '#000a'; g.fillRect(60, 118, 1800, 902);
         rect(180, 155, 1560, 805, colors.bg, colors.accent);

@@ -20,7 +20,7 @@ import { initEditorPanels } from '../editor-panels.js';
 export async function mount(root, { id, project, exportingView = false }) {
   project ||= await api.project(id);
   let images = project.images || [], opts = normalizeFileOpts(project.file_opts), exports = project.exports || [];
-  if (!project.file_opts?.folders && images.some((i) => i.folder === 'Bestanden')) opts.folders = ['Bestanden'];
+  if (!project.file_opts?.folders && images.some((i) => i.folder === 'Bestanden')) { opts.folders = ['Bestanden']; opts.activeFolder = 'Bestanden'; }
 
   function activeItems() {
     if (opts.variant === 'login_log') return opts.logs;
@@ -31,7 +31,7 @@ export async function mount(root, { id, project, exportingView = false }) {
     return opts.variant === 'login_log' ? 'Logs' : opts.variant === 'email' ? 'Inbox' : 'Files';
   }
 
-  let folder = opts.folders[0] || defaultFolderForVariant();
+  let folder = opts.activeFolder || opts.folders[0] || defaultFolderForVariant();
   let selected = activeItems()[0]?.id;
   let scene = null, sceneVersion = 0, destroyed = false, raf = 0, rebuildTimer = 0, currentImage = null;
   let exporting = false, exportAbort = null, quality = '1080', fps = 30, exportType = 'video', audioFormat = 'wav', uploading = false;
@@ -67,7 +67,7 @@ export async function mount(root, { id, project, exportingView = false }) {
   const addFolder = h('button', { class: 'btn btn-sm', id: 'new-image-folder', onclick: async () => {
     const name = await modal({ title: 'Nieuwe map', input: { placeholder: 'Bijv. Logs, Inbox, Bewijs…' }, confirm: 'Aanmaken', cancel: 'Annuleren' });
     if (!name?.trim()) return;
-    folder = name.trim().slice(0, 60); opts.folders = [...new Set([...opts.folders, folder])]; await persist(); paintFiles(); changedPreview();
+    folder = name.trim().slice(0, 60); opts.folders = [...new Set([...opts.folders, folder])]; opts.activeFolder = folder; await persist(); paintFiles(); paintSettings(); changedPreview();
   } }, icon('folderPlus'), 'Nieuwe map');
   const left = h('aside', { class: 'panel media-panel file-folders', 'aria-label': 'File Terminal mappen' },
     h('div', { class: 'panel-heading' }, icon('folder'), 'File Terminal'), h('div', { class: 'panel-body' },
@@ -159,6 +159,7 @@ export async function mount(root, { id, project, exportingView = false }) {
     if (!opts.folders.includes(defFolder)) opts.folders = [defFolder, ...opts.folders];
     const items = activeItems();
     folder = items[0]?.folder || defFolder;
+    opts.activeFolder = folder;
     selected = items[0]?.id;
     optionChanged();
     paintFiles();
@@ -228,7 +229,15 @@ export async function mount(root, { id, project, exportingView = false }) {
       class: `file-folder${folder === f ? ' on' : ''}`,
       'aria-pressed': String(folder === f),
       'data-folder': f,
-      onclick: () => { folder = f; paintFiles(); }
+      onclick: () => {
+        folder = f;
+        opts.activeFolder = f;
+        paintFiles();
+        if (!activeItems().length) {
+          paintSettings();
+          optionChanged();
+        }
+      }
     }, icon(opts.folderLocked ? 'lock' : 'folder'), h('span', {}, displayFileFolder(f)), h('small', {}, items.filter((i) => (i.folder || defaultFolderForVariant()) === f).length))));
 
     const filtered = items.filter((i) => (i.folder || defaultFolderForVariant()) === folder);
@@ -245,7 +254,7 @@ export async function mount(root, { id, project, exportingView = false }) {
 
     if (!filtered.length) {
       if (opts.variant === 'images') {
-        grid.append(h('div', { class: 'file-empty' }, icon('folderPlus'), h('h3', {}, 'This folder is empty'), h('p', {}, 'Add images. Each image opens for 3 seconds by default.'), h('button', { class: 'btn', onclick: () => input.click() }, icon('plus'), 'Choose images')));
+        grid.append(h('div', { class: 'file-empty' }, icon('folderPlus'), h('h3', {}, 'This folder is empty'), h('p', {}, 'Leave empty to open an empty folder in the video, or add images (3 seconds each by default).'), h('button', { class: 'btn', onclick: () => input.click() }, icon('plus'), 'Choose images')));
       } else if (opts.variant === 'login_log') {
         grid.append(h('div', { class: 'file-empty' }, icon('log'), h('h3', {}, 'Geen logbestanden in deze map'), h('p', {}, 'Voeg een inlog-logbestand toe aan deze map.'), h('button', { class: 'btn', onclick: () => addLogBtn.click() }, icon('plus'), 'Nieuw logbestand')));
       } else {
@@ -258,7 +267,7 @@ export async function mount(root, { id, project, exportingView = false }) {
   function select(imageId) {
     selected = imageId;
     stop();
-    const segment = scene?.schedule.segments.find((s) => s.image.id === imageId);
+    const segment = scene?.schedule.segments.find((s) => s.image?.id === imageId);
     if (segment) {
       if (segment.noOpen) {
         draw(segment.fileDoubleClick);
@@ -283,9 +292,17 @@ export async function mount(root, { id, project, exportingView = false }) {
     const items = activeItems();
     const schedule = fileSchedule(images, opts);
     const unitLabel = opts.variant === 'login_log' ? 'logs' : opts.variant === 'email' ? 'e-mails' : 'images';
-    sequenceSummary.textContent = opts.folderLocked && schedule.cut
-      ? `${items.length} ${unitLabel} · 2 delen (Deel 1: ${fmtTime(schedule.cut, true)} · Deel 2: ${fmtTime(schedule.total - schedule.cut, true)})`
-      : `${items.length} ${unitLabel} · ${fmtTime(schedule.total, true)} total`;
+    const emptySeg = !items.length && schedule.segments[0]?.empty ? schedule.segments[0] : null;
+    if (emptySeg) {
+      const emptyLabel = `Empty folder (${displayFileFolder(emptySeg.folder)})`;
+      sequenceSummary.textContent = opts.folderLocked && schedule.cut
+        ? `${emptyLabel} · 2 delen (Deel 1: ${fmtTime(schedule.cut, true)} · Deel 2: ${fmtTime(schedule.total - schedule.cut, true)})`
+        : `${emptyLabel} · ${fmtTime(schedule.total, true)} total`;
+    } else {
+      sequenceSummary.textContent = opts.folderLocked && schedule.cut
+        ? `${items.length} ${unitLabel} · 2 delen (Deel 1: ${fmtTime(schedule.cut, true)} · Deel 2: ${fmtTime(schedule.total - schedule.cut, true)})`
+        : `${items.length} ${unitLabel} · ${fmtTime(schedule.total, true)} total`;
+    }
     playPart1Btn.hidden = !opts.folderLocked;
     playPart2Btn.hidden = !opts.folderLocked;
     sequence.replaceChildren(...items.map((item, index) => h('div', {
@@ -313,15 +330,18 @@ export async function mount(root, { id, project, exportingView = false }) {
       h('button', { class: 'btn btn-icon btn-sm btn-ghost', title: 'Move earlier', disabled: index === 0, onclick: () => trackEdit(moveItem(item.id, index - 1)) }, '↑'),
       h('button', { class: 'btn btn-icon btn-sm btn-ghost', title: 'Move later', disabled: index === items.length - 1, onclick: () => trackEdit(moveItem(item.id, index + 1)) }, '↓')
     )));
-    if (!items.length) sequence.append(h('p', { class: 'hint' }, 'Your files appear here in their export order.'));
+    if (!items.length) {
+      sequence.append(h('p', { class: 'hint' }, emptySeg
+        ? `No images yet — preview and export will open "${displayFileFolder(emptySeg.folder)}" and show it as empty.`
+        : 'Your files appear here in their export order.'));
+    }
     paintTimeline(schedule);
   }
 
   function paintTimeline(schedule = fileSchedule(images, opts)) {
-    const items = activeItems();
     timelineTrack.replaceChildren();
-    timeline.hidden = !items.length;
-    timelineTrack.style.minWidth = Math.max(0, items.length * 150 + (schedule.intro ? 100 : 0) + (schedule.cut ? 160 : 0) + (schedule.outro ? 150 : 0)) + 'px';
+    timeline.hidden = !schedule.segments.length;
+    timelineTrack.style.minWidth = Math.max(0, schedule.segments.length * 150 + (schedule.intro ? 100 : 0) + (schedule.cut ? 160 : 0) + (schedule.outro ? 150 : 0)) + 'px';
     const percent = (t) => (t / (schedule.total || 1)) * 100 + '%';
     const marker = (label, start, end, content, ondblclick, extra = {}) => h('button', { class: 'file-time-marker', type: 'button', title: `${label} (sleep om precies te bewegen, dubbelklik om naar onderdeel te springen)`, 'aria-label': label,
       style: { left: percent(start), width: percent(end - start) }, ondblclick, ...extra }, content);
@@ -342,8 +362,24 @@ export async function mount(root, { id, project, exportingView = false }) {
         ));
       }
       const segStart = s.locked ? s.cut : s.start;
-      const range = `${fmtTime(s.open, true)}–${fmtTime(s.closeClick, true)}`;
       const labelPrefix = s.locked ? '🔓 Deel 2 · ' : '';
+      if (s.empty) {
+        const range = `${fmtTime(s.folderOpen, true)}–${fmtTime(s.end, true)}`;
+        timelineTrack.append(marker(
+          `${labelPrefix}${displayFileFolder(s.folder)} (Empty) · ${range} · viewing time ${s.hold.toFixed(1)}s`,
+          segStart,
+          s.end,
+          [
+            h('i', { class: 'file-time-visible', style: { left: ((s.folderOpen - segStart) / (s.end - segStart)) * 100 + '%', width: ((s.end - s.folderOpen) / (s.end - segStart)) * 100 + '%' } }),
+            h('small', { class: 'mono' }, fmtTime(s.folderOpen, true)),
+            h('b', {}, `${labelPrefix}${displayFileFolder(s.folder)} (Empty)`),
+          ],
+          () => { stop(); folder = s.folder; draw(s.folderOpen + 0.05); },
+          { 'data-timeline-empty': '', 'data-start': s.folderOpen.toFixed(3), 'data-end': s.end.toFixed(3) }
+        ));
+        return;
+      }
+      const range = `${fmtTime(s.open, true)}–${fmtTime(s.closeClick, true)}`;
       timelineTrack.append(marker(`${labelPrefix}${s.image.name} · ${range} · viewing time ${s.hold.toFixed(1)}s`, segStart, s.end,
         [h('i', { class: 'file-time-visible', style: { left: ((s.open - segStart) / (s.end - segStart)) * 100 + '%', width: ((s.closeClick - s.open) / (s.end - segStart)) * 100 + '%' } }),
           h('small', { class: 'mono' }, fmtTime(s.open, true)), h('b', {}, `${labelPrefix}${index + 1}. ${s.image.name}`)],
@@ -680,14 +716,15 @@ export async function mount(root, { id, project, exportingView = false }) {
         settings.append(renderSelectedEmailSettings(activeItem));
       } else {
         const image = images.find((i) => i.id === selected);
+        const isEmptyMode = !images.length;
         const imageCard = h('div', { class: 'insp-card file-selected-settings' },
-          h('h6', {}, 'Selected image'),
+          h('h6', {}, isEmptyMode ? 'Empty folder' : 'Selected image'),
           folderLockedToggle('Map vergrendeld (knip & export in 2 delen)', 'image-folder-locked'),
           h('p', { class: 'hint' }, 'De map kan eerst niet open (Deel 1). Na de knip is de map gekraakt en gaat hij wel open (Deel 2).')
         );
         if (image) {
           const update = (data) => trackEdit((async () => {
-            try { const updated = await api.updateImage(image.id, data); images = images.map((i) => i.id === image.id ? updated : i); if (data.folder) folder = updated.folder; await persist(); paintFiles(); paintSettings(); changedPreview(); } catch (e) { toast(e.message, 'err'); paintSettings(); throw e; }
+            try { const updated = await api.updateImage(image.id, data); images = images.map((i) => i.id === image.id ? updated : i); if (data.folder) folder = opts.activeFolder = updated.folder; await persist(); paintFiles(); paintSettings(); changedPreview(); } catch (e) { toast(e.message, 'err'); paintSettings(); throw e; }
           })());
           imageCard.append(h('img', { class: 'file-selected-thumb', src: fileUrl.image(image), alt: image.name, onclick: () => showImage(image) }),
             h('label', { class: 'field' }, 'File name', h('input', { class: 'input', value: image.name, maxlength: 160, onchange: (e) => update({ name: e.target.value }) })),
@@ -697,8 +734,30 @@ export async function mount(root, { id, project, exportingView = false }) {
             h('button', { class: 'btn btn-sm', onclick: () => showImage(image) }, icon('full'), 'View image'),
             h('button', { class: 'btn btn-sm btn-ghost btn-danger', onclick: async () => {
               if (!await modal({ title: `Delete "${image.name}"?`, confirm: 'Delete', cancel: 'Cancel', danger: true })) return;
-              try { await api.deleteImage(image.id); images = images.filter((i) => i.id !== image.id); selected = images[0]?.id; await persist(); paintFiles(); paintSettings(); changedPreview(); } catch (e) { toast(e.message, 'err'); }
+              try { await api.deleteImage(image.id); images = images.filter((i) => i.id !== image.id); selected = images[0]?.id; opts.activeFolder = folder; await persist(); paintFiles(); paintSettings(); changedPreview(); } catch (e) { toast(e.message, 'err'); }
             } }, icon('trash'), 'Delete'));
+        } else if (isEmptyMode) {
+          imageCard.append(
+            h('p', { class: 'hint' }, 'No images added — the terminal still opens this folder and displays it as empty.'),
+            h('label', { class: 'field' }, 'Folder to open', h('select', {
+              class: 'select',
+              id: 'empty-folder-select',
+              disabled: exporting,
+              onchange: (e) => { folder = opts.activeFolder = e.target.value; paintFiles(); optionChanged(); }
+            }, ...allFolders().map((f) => h('option', { value: f, selected: (opts.activeFolder || folder) === f }, displayFileFolder(f))))),
+            h('label', { class: 'field' }, 'Viewing time (seconds)', h('input', {
+              class: 'input',
+              type: 'number',
+              min: 0.5,
+              max: 60,
+              step: 0.5,
+              value: opts.emptyDuration,
+              id: 'empty-folder-duration',
+              disabled: exporting,
+              onchange: (e) => { opts.emptyDuration = Math.max(0.5, Math.min(60, +e.target.value || 3)); e.target.value = opts.emptyDuration; optionChanged(); }
+            })),
+            h('p', { class: 'hint' }, 'How long the opened empty folder stays visible on screen.')
+          );
         } else imageCard.append(h('p', { class: 'hint' }, 'Select an image to adjust its viewing time and folder.'));
         settings.append(imageCard);
       }
@@ -736,8 +795,10 @@ export async function mount(root, { id, project, exportingView = false }) {
     const items = activeItems();
     const sched = fileSchedule(images, opts);
     const unitLabel = opts.variant === 'login_log' ? 'logs' : opts.variant === 'email' ? 'e-mails' : 'images';
+    const hasSequence = Boolean(sched.segments.length);
+    const emptySeg = !items.length && sched.segments[0]?.empty ? sched.segments[0] : null;
     const isTwoPart = Boolean(opts.folderLocked && sched.cut > 0);
-    expButton.disabled = !items.length || !scene || (exportType === 'video' && !exportSupported());
+    expButton.disabled = !hasSequence || !scene || (exportType === 'video' && !exportSupported());
     expButton.replaceChildren(
       icon(exporting ? 'stop' : 'download'),
       exporting
@@ -746,16 +807,17 @@ export async function mount(root, { id, project, exportingView = false }) {
           ? (exportType === 'video' ? 'Export 2 MP4\'s (Deel 1 & Deel 2)' : `Export 2 ${audioFormat.toUpperCase()}'s (Deel 1 & Deel 2)`)
           : (exportType === 'video' ? 'Export MP4' : `Export ${audioFormat.toUpperCase()}`)
     );
+    const summaryPrefix = emptySeg ? `Empty folder (${displayFileFolder(emptySeg.folder)})` : `${items.length} ${unitLabel}`;
     const summaryText = isTwoPart
-      ? `${items.length} ${unitLabel} · 2 delen · Deel 1: ${fmtTime(sched.cut, true)} (tot vergrendelde map) + Deel 2: ${fmtTime(sched.total - sched.cut, true)} (na kraken)`
-      : `${items.length} ${unitLabel} · ${fmtTime(sched.total, true)}`;
+      ? `${summaryPrefix} · 2 delen · Deel 1: ${fmtTime(sched.cut, true)} (tot vergrendelde map) + Deel 2: ${fmtTime(sched.total - sched.cut, true)} (na kraken)`
+      : `${summaryPrefix} · ${fmtTime(sched.total, true)}`;
     settings.prepend(h('div', { class: 'insp-card' }, h('h6', {}, 'Export file'),
       h('div', { class: 'seg' }, ...[['video', 'Video with explorer'], ['audio', 'Sound only']].map(([key, label]) => h('button', { class: exportType === key ? 'on' : '', disabled: exporting, 'data-export-type': key, onclick: () => { exportType = key; paintSettings(); } }, label))),
       exportType === 'video' ? h('label', { class: 'field' }, 'Quality', h('select', { class: 'select', id: 'file-quality', disabled: exporting, onchange: (e) => { quality = e.target.value; } }, ...[['1080', '1080p Full HD'], ['2160', '4K Ultra HD']].map(([value, label]) => h('option', { value, selected: value === quality }, label)))) :
         h('label', { class: 'field' }, 'File format', h('select', { class: 'select', disabled: exporting, onchange: (e) => { audioFormat = e.target.value; paintSettings(); } }, ...['wav', 'mp3'].map((key) => h('option', { value: key, selected: key === audioFormat }, key.toUpperCase())))),
       exportType === 'video' ? h('label', { class: 'field' }, 'Framerate', h('select', { class: 'select', id: 'file-fps', disabled: exporting, onchange: (e) => { fps = +e.target.value; } }, ...[30, 60].map((value) => h('option', { value, selected: value === fps }, `${value} FPS`)))) : h('p', { class: 'hint' }, 'Only the navigation sounds from this sequence, without video.'),
       h('p', { class: 'hint', id: 'file-export-summary' }, summaryText), expProgress, expStatus, expButton,
-      !items.length ? h('p', { class: 'hint' }, 'Add files in the editor first.') : null,
+      emptySeg ? h('p', { class: 'hint' }, 'Folder is empty — export will still open the folder and show it as empty.') : (!hasSequence ? h('p', { class: 'hint' }, 'Add files in the editor first.') : null),
       exportType === 'video' && !exportSupported() ? h('p', { class: 'bt-warn' }, 'Video export requires Chrome or Edge.') : null));
     const listHead = h('div', { class: 'file-section-heading', style: { marginBottom: '4px' } },
       h('h6', {}, `Saved exports (${exports.length})`),
@@ -805,13 +867,15 @@ export async function mount(root, { id, project, exportingView = false }) {
     time.textContent = `${fmtTime(t, true)} / ${fmtTime(scene.schedule.total, true)}`;
     const state = sequenceAt(scene.schedule, t);
     currentImage = state.segment?.image || null;
+    const segFolder = state.segment?.folder || folder || defaultFolderForVariant();
     const finished = t >= (scene.schedule.segments.at(-1)?.end ?? Infinity);
     currentLabel.textContent = state.phase === 'intro' ? 'Login intro'
       : state.phase === 'blank' ? 'Empty terminal'
       : state.phase === 'outro' ? 'Logging out'
-      : state.phase === 'lock_navigate' ? `Deel 1 · Map openen (vergrendeld): ${displayFileFolder(currentImage?.folder || defaultFolderForVariant())}`
+      : state.phase === 'lock_navigate' ? `Deel 1 · Map openen (vergrendeld): ${displayFileFolder(segFolder)}`
       : state.phase === 'locked' ? `Deel 1 · Map vergrendeld (knip op ${fmtTime(scene.schedule.cut, true)})`
       : finished ? 'Sequence complete'
+      : state.segment?.empty ? `${state.phase === 'empty_folder' ? 'Empty folder' : 'Opening folder'}: ${displayFileFolder(segFolder)}`
       : currentImage ? `${state.phase === 'navigate' ? 'Opening' : state.phase === 'close' ? 'Closing' : 'Viewing'}: ${displayFileFolder(currentImage.folder || defaultFolderForVariant())} / ${currentImage.name}`
       : 'No files yet';
     renameCurrent.disabled = !currentImage || exporting;
@@ -823,6 +887,12 @@ export async function mount(root, { id, project, exportingView = false }) {
     if (lockedMarker) {
       lockedMarker.classList.toggle('active', isLockedPhase);
       if (isLockedPhase) lockedMarker.setAttribute('aria-current', 'true'); else lockedMarker.removeAttribute('aria-current');
+    }
+    const emptyMarker = timelineTrack.querySelector('[data-timeline-empty]');
+    if (emptyMarker) {
+      const active = !isLockedPhase && Boolean(state.segment?.empty) && !finished;
+      emptyMarker.classList.toggle('active', active);
+      if (active) emptyMarker.setAttribute('aria-current', 'true'); else emptyMarker.removeAttribute('aria-current');
     }
     timelineTrack.querySelectorAll('[data-timeline-image]').forEach((el) => {
       const active = !isLockedPhase && Number(el.dataset.timelineImage) === currentImage?.id && !finished;
@@ -837,8 +907,7 @@ export async function mount(root, { id, project, exportingView = false }) {
   }
   async function togglePlay(part = 0) {
     if (player.playing) return stop();
-    const items = activeItems();
-    if (!scene || !items.length) return;
+    if (!scene || !scene.schedule.segments.length) return;
     const cut = scene.schedule.cut || 0;
     const startAt = part === 1 ? 0 : part === 2 ? cut : (+scrub.value >= scene.schedule.total - 0.05 ? 0 : +scrub.value);
     const stopAt = part === 1 && cut > 0 ? cut : scene.schedule.total;
@@ -891,7 +960,7 @@ export async function mount(root, { id, project, exportingView = false }) {
     try { timelineTrack.releasePointerCapture(e.pointerId); } catch {}
     if (scene && !exportingView) {
       const state = sequenceAt(scene.schedule, +scrub.value);
-      if (state.segment && (selected !== state.segment.image.id || folder !== state.segment.folder)) {
+      if (state.segment?.image && (selected !== state.segment.image.id || folder !== state.segment.folder)) {
         selected = state.segment.image.id;
         folder = state.segment.folder;
         paintFiles();
@@ -909,18 +978,17 @@ export async function mount(root, { id, project, exportingView = false }) {
       const next = await createFileScene(canvas, [...images], structuredClone(opts));
       if (destroyed || version !== sceneVersion) { next.dispose(); return; }
       scene?.dispose(); scene = next; player.load(scene.soundtrack); scrub.max = scene.schedule.total; paintTimeline(scene.schedule); draw(previousTime);
-      const hasItems = Boolean(activeItems().length);
-      play.disabled = !hasItems;
-      playPart1Btn.disabled = !hasItems;
-      playPart2Btn.disabled = !hasItems;
+      const hasSequence = Boolean(scene.schedule.segments.length);
+      play.disabled = !hasSequence;
+      playPart1Btn.disabled = !hasSequence;
+      playPart2Btn.disabled = !hasSequence;
       if (exportingView) paintSettings();
     } catch (e) { if (version === sceneVersion && !destroyed) { scene?.dispose(); scene = null; play.disabled = true; playPart1Btn.disabled = true; playPart2Btn.disabled = true; expButton.disabled = true; toast('Preview failed: ' + e.message, 'err'); } }
   }
   function changedPreview() { stop(); play.disabled = true; playPart1Btn.disabled = true; playPart2Btn.disabled = true; if (exportingView) expButton.disabled = true; clearTimeout(rebuildTimer); rebuildTimer = setTimeout(() => rebuild(true), 100); }
   async function startExport() {
     if (exporting) return exportAbort?.abort();
-    const items = activeItems();
-    if (!items.length || !scene) return;
+    if (!scene || !scene.schedule.segments.length) return;
     stop(); exporting = true; exportAbort = new AbortController(); paintSettings(); expProgress.hidden = false; expStatus.hidden = false;
     const snapshot = { images: structuredClone(images), opts: structuredClone(opts) };
     const onProgress = (p, label) => { expProgress.value = p; expStatus.textContent = label; };
